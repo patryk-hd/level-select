@@ -77,11 +77,15 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     $('suggestFavorites').checked = filters.favorites; $('suggestHidden').checked = filters.hidden;
     renderTonight(filters);
     selected = selectSuggestions(choices, filters, { taste });
-    $('suggestionCount').textContent = selected.length ? `Top 3 of ${selected.length.toLocaleString()} games that fit` : '';
-    $('suggestionOrder').textContent = `Up Next comes first, then games you're playing, then your backlog priorities and favorites. ${filters.system ? `On ${systemNames.get(filters.system) ?? filters.system}, curated list positions come next. ` : ''}After that, must-play games first: the best-rated, most played and most awarded, nudged toward the series and genres you play most.${filters.mood ? ' Moods are a guess from each game\'s genres.' : ''}${filters.taste && taste.games.length ? ` ${filters.taste === 'more' ? 'More like' : 'Something other than'} your recent games, by genre.` : ''}${filters.length ? ' Games without a known length are left out while a length is chosen.' : ''}`;
-    // Games in progress already sit in Continue above; Tonight offers something else
-    // unless you asked for "Continue playing".
-    const skipped = readTonight(), tonight = selected.filter(choice => !skipped.has(choice.id) && (filters.intent === 'continue' || !['playing', 'paused'].includes(choice.status)));
+    // Games in progress already sit in Continue above. With "Consider everything", Tonight
+    // offers games you haven't planned yet (Up Next and your backlog are in My plan); choose
+    // "Choose from my backlog" or "Continue playing" to pick from those here instead.
+    const skipped = readTonight(), discovering = filters.intent === 'all';
+    const fits = selected.filter(choice => !skipped.has(choice.id) && (filters.intent === 'continue' || !['playing', 'paused'].includes(choice.status)));
+    const tonight = discovering ? fits.filter(choice => choice.tier === 3) : fits;
+    const lead = discovering ? 'Games you haven’t planned yet. ' : 'Up Next comes first, then games you\'re playing, then your backlog priorities and favorites. ';
+    $('suggestionCount').textContent = tonight.length ? `Top 3 of ${tonight.length.toLocaleString()} games that fit` : '';
+    $('suggestionOrder').textContent = `${lead}${filters.system ? `On ${systemNames.get(filters.system) ?? filters.system}, curated list positions come first. ` : ''}${discovering ? 'Must-play games first' : 'After that, must-play games first'}: the best-rated, most played and most awarded, nudged toward the series and genres you play most.${discovering ? ' Your Up Next and backlog are in My plan, or choose “Choose from my backlog” in the filters.' : ''}${filters.mood ? ' Moods are a guess from each game\'s genres.' : ''}${filters.taste && taste.games.length ? ` ${filters.taste === 'more' ? 'More like' : 'Something other than'} your recent games, by genre.` : ''}${filters.length ? ' Games without a known length are left out while a length is chosen.' : ''}`;
     $('suggestionCards').innerHTML = tonight.length ? tonight.slice(0, 3).map((choice, index) => card(choice, 'suggestion', index)).join('') : '<p class="suggestion-empty">No games match. Try another system or source, include manually planned games, or add an owned game. Unknown metadata never counts as a filter match.</p>';
     renderDraw();
   }
