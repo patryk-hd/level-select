@@ -6,6 +6,7 @@ import { confirmIdentity, patchAnnotation, setUpNext, moveInQueue } from '../tra
 import { buildSuggestionChoices, selectSuggestions, suggestionFilters, writeSuggestionFilters, drawSuggestion, roulettePool, rememberOffer, recentTaste } from '../tracking/suggestions.js';
 
 import { reviewLibraryMatch } from '../tracking/matches.js';
+import { applyTriage } from '../tracking/triage.js';
 
 const at = '2026-09-14T18:00:00.000Z';
 const catalog = { systems: [{ id: 'snes', name: 'SNES' }, { id: 'ps1', name: 'PlayStation' }], games: [
@@ -292,4 +293,18 @@ test('a series you didn\'t enjoy counts against its other games; a game you bare
   const sequelPick = result.find(choice => choice.title === 'Tried Once 2'), peerPick = result.find(choice => choice.title === 'Peer Game');
   assert.ok(sequelPick.reasons.includes("Same series as Tried Once, which you didn't enjoy"));
   assert.ok(sequelPick.score < peerPick.score);
+});
+
+test('"Already played" (a game finished years ago, no hours) leaves suggestions and counts toward its series', () => {
+  const ff7 = owned('ff7', 'Final Fantasy VII', record(427, 1997, 91, 1600, { genres: [12], themes: [17], perspectives: [3], series: [72] }));
+  const ff9 = owned('ff9', 'Final Fantasy IX', record(428, 2000, 87, 990, { genres: [12], themes: [17], perspectives: [3], series: [72] }));
+  const peer = owned('peer', 'Same-Score Platformer', record(30, 2000, 87, 990, { genres: [8], themes: [], perspectives: [4] }));
+  let state = emptyState(), choices = buildSuggestionChoices({ state, catalog: { systems: [], games: [] }, library: [ff7, ff9, peer] });
+  assert.ok(titles(selectSuggestions(choices)).includes('Final Fantasy VII'));
+  const choice = selectSuggestions(choices).find(item => item.title === 'Final Fantasy VII');
+  ({ state } = applyTriage(state, choice, 'played', { at, eventId: 'played-ff7', today: '2026-12-02' }));
+  const result = picks([ff7, ff9, peer], state);
+  assert.ok(!titles(result).includes('Final Fantasy VII'));
+  assert.deepEqual(titles(result), ['Final Fantasy IX', 'Same-Score Platformer']);
+  assert.ok(result[0].reasons.includes('For you: same series as Final Fantasy VII, which you finished (this one came after it)'));
 });

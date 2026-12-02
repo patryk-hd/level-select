@@ -208,8 +208,10 @@ const mustPlayText = (must, option) => `Must-play: scored ${Math.round(option.ra
 
 // ---------- for you: what you play ----------
 // The games you spent time on, finished or enjoyed, with their IGDB records. A game you
-// disliked, rated 2 or less, or dropped counts against its series instead. Weight 0–1.3:
-// about 1 at 60 hours (half at 7h), plus a bit for finishing it and for enjoying it.
+// disliked, rated 2 or less, or dropped counts against its series instead. Weight 0–1.6:
+// about 1 at 60 hours (half at 7h); a finish counts like 40 hours even with no play time
+// recorded (a game you finished years ago, on a console), plus a bit for finishing it and
+// for enjoying it.
 const BROAD_GENRES = new Set([31, 32, 33]), CORE = genres => (genres ?? []).filter(id => !BROAD_GENRES.has(id));
 // A nudge, not an override: the greatest games stay first, and what you play decides
 // between games of about the same standing.
@@ -228,7 +230,7 @@ export function tasteProfile(choices) {
     const liked = choice.enjoyed === 'yes' || choice.playRating >= 4;
     const anchor = { id: choice.id, title: choice.title, igdb: option.igdb, hours, finished, liked };
     if (choice.enjoyed === 'no' || choice.playRating !== null && choice.playRating <= 2 || choice.status === 'retired') { disliked.push(anchor); continue; }
-    anchor.weight = Math.min(1, Math.log2(1 + hours) / 6) + (finished ? 0.3 : 0) + (liked ? 0.3 : 0);
+    anchor.weight = Math.max(Math.min(1, Math.log2(1 + hours) / 6), finished ? 0.9 : 0) + (finished ? 0.3 : 0) + (liked ? 0.3 : 0);
     if (hours >= 2 || finished || liked) played.push(anchor);
   }
   // Each genre's share of what you play (by weight), and the games to look up by series,

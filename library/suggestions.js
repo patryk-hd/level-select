@@ -2,6 +2,7 @@ import { escapeHtml as esc } from '../lib.js';
 import { selectSuggestions, suggestionFacets, suggestionFilters, writeSuggestionFilters, roulettePool, drawSuggestion, rememberOffer, recentTaste, MOODS, LENGTHS, TASTES } from '../tracking/suggestions.js';
 import { vgcLineHtml, awardSealHtml, ratingHoverHtml } from './score-ui.js';
 import { hoverAttr } from './hovercard.js';
+import { localDate } from './wishlist-planning.js';
 
 export function setupSuggestions({ client, openChoice, onRouteChange }) {
   const $ = id => document.getElementById(id), storageKey = `retro-library.roulette.v1:${client.namespace}`;
@@ -33,7 +34,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     const reasons = choice.reasons.filter(reason => !reason.startsWith('Score ') && reason !== option.ownershipReason);
     const cover = option.cover ? `<img src="${esc(option.cover)}" alt="" loading="lazy">` : `<span>${esc(choice.title.slice(0, 2).toUpperCase())}</span>`;
     const ribbon = awardSealHtml(option.awards);
-    return `<article class="suggestion-card" data-choice="${esc(choice.id)}"><div class="suggestion-cover">${cover}${ribbon}${option.rating ? `<strong class="suggestion-score"${hoverAttr(ratingHoverHtml(option.rating, { steam: null, vgc: option.vgc }))}>${option.rating.value}</strong>` : ''}</div><div class="suggestion-main"><p class="eyebrow">${kind === 'draw' ? 'Roulette pick' : `Pick ${index + 1}`}</p><h3>${esc(choice.title)}</h3><p class="suggestion-copy">${esc(label)}${option.sources.length ? ` · ${esc(option.sources.join(', '))}` : ''}</p>${vgcLineHtml(option.vgc)}<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul><div class="suggestion-actions"><button type="button" data-suggest-open="${esc(choice.id)}">Play this</button>${kind === 'draw' ? '' : `<button type="button" class="is-quiet" data-not-tonight="${esc(choice.id)}">Not tonight</button>`}</div>${choice.options.length > 1 ? `<p class="suggestion-copy">${choice.options.length} copies — you'll pick one</p>` : ''}</div></article>`;
+    return `<article class="suggestion-card" data-choice="${esc(choice.id)}"><div class="suggestion-cover">${cover}${ribbon}${option.rating ? `<strong class="suggestion-score"${hoverAttr(ratingHoverHtml(option.rating, { steam: null, vgc: option.vgc }))}>${option.rating.value}</strong>` : ''}</div><div class="suggestion-main"><p class="eyebrow">${kind === 'draw' ? 'Roulette pick' : `Pick ${index + 1}`}</p><h3>${esc(choice.title)}</h3><p class="suggestion-copy">${esc(label)}${option.sources.length ? ` · ${esc(option.sources.join(', '))}` : ''}</p>${vgcLineHtml(option.vgc)}<ul>${reasons.map(reason => `<li>${esc(reason)}</li>`).join('')}</ul><div class="suggestion-actions"><button type="button" data-suggest-open="${esc(choice.id)}">Play this</button>${kind === 'draw' ? '' : `<button type="button" class="is-quiet" data-not-tonight="${esc(choice.id)}">Not tonight</button>`}<button type="button" class="is-quiet" data-played="${esc(choice.id)}" title="Played or finished it before: it leaves suggestions and counts toward what you like">Already played</button></div>${choice.options.length > 1 ? `<p class="suggestion-copy">${choice.options.length} copies — you'll pick one</p>` : ''}</div></article>`;
   }
   // The most common genres among the games that fit the other filters, plus the chosen one.
   // ("Indie" says who made a game, not how it plays; the Genre filter still has it.)
@@ -116,9 +117,30 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
   };
   $('rouletteClear').onclick = () => { recent = []; saveRecent(); renderDraw(); };
   $('rouletteRecent').onchange = renderDraw;
-  $('playSuggestions').onclick = event => {
+  // "Already played": an undated finish on every copy (as in triage), so the game leaves
+  // suggestions and counts toward what you like. Undo puts things back exactly.
+  let played = null;
+  function showPlayed() {
+    const notice = $('suggestionPlayed'); if (!notice) return;
+    notice.hidden = !played;
+    notice.innerHTML = played ? `Marked <strong>${esc(played.choice.title)}</strong> as played before; it now counts toward what you like. <button type="button" class="text-button" data-played-undo>Undo</button>` : '';
+  }
+  $('playSuggestions').onclick = async event => {
     const skip = event.target.closest('[data-not-tonight]');
     if (skip) { dismissTonight(skip.dataset.notTonight); render(); return; }
+    const done = event.target.closest('[data-played]');
+    if (done) {
+      const choice = [...selected, drawn].find(item => item?.id === done.dataset.played); if (!choice) return;
+      done.disabled = true;
+      const result = await client.run(() => client.triage(choice, 'played', localDate()));
+      if (result) { played = { choice, undo: result.undo }; if (drawn?.id === choice.id) drawn = null; }
+      render(); showPlayed(); return;
+    }
+    if (event.target.closest('[data-played-undo]') && played) {
+      const { choice, undo } = played; played = null;
+      await client.run(() => client.undoTriage(choice, undo));
+      render(); showPlayed(); return;
+    }
     const button = event.target.closest('[data-suggest-open]'); if (!button) return;
     render();
     const choice = selected.find(choice => choice.id === button.dataset.suggestOpen);
