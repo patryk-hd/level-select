@@ -35,3 +35,5 @@
 .chart-tip{position:absolute;top:-.4rem;padding:.35rem .6rem;border:1px solid var(--line);border-radius:.35rem;background:var(--raised);color:var(--text);font-size:.8rem;white-space:nowrap;pointer-events:none;transform:translateY(-100%)}
 .chart-table{margin-top:.6rem;font-size:.85rem;color:var(--muted)}.chart-table summary{cursor:pointer}.chart-table table{margin-top:.5rem;border-collapse:collapse}.chart-table th,.chart-table td{padding:.3rem .8rem;border-bottom:1px solid var(--line);text-align:left}
 @media(max-width:600px){.progress-level{grid-template-columns:1fr}}
+.suggestion-played{margin:.8rem 0 0;color:var(--muted);font-size:.9rem}.suggestion-played strong{color:var(--text)}
+.suggestion-played button{min-height:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}

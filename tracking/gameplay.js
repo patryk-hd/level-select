@@ -15,6 +15,8 @@ const LOOSE = new Set([9, 13, 15]), SIMILAR_SCORE = 5;
 const GENRES = [[4, 'fighting game'], [2, 'point-and-click adventure'], [34, 'visual novel'], [36, 'MOBA'], [30, 'pinball game'], [26, 'quiz game'], [7, 'music game'],
   [10, 'racing game'], [14, 'sports game'], [8, 'platformer'], [5, 'shooter'], [25, 'hack-and-slash'], [11, 'real-time strategy'], [16, 'turn-based strategy'],
   [24, 'tactics game'], [15, 'strategy game'], [12, 'RPG'], [13, 'simulation'], [9, 'puzzle game'], [35, 'card game'], [31, 'adventure'], [33, 'arcade game']];
+// An IGDB genre's name as these descriptions use it ("RPG", "shooter").
+export const genreName = id => GENRES.find(([genre]) => genre === id)?.[1] ?? null;
 const THEMES = [[19, 'horror'], [18, 'sci-fi'], [39, 'war'], [21, 'survival'], [23, 'stealth'], [43, 'mystery'], [22, 'historical'], [27, 'comedy'], [17, 'fantasy'], [38, 'open-world'], [33, 'sandbox']];
 
 const cameras = game => (game?.perspectives ?? []).map(id => CAMERA[id]).filter(Boolean);

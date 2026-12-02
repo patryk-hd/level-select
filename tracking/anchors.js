@@ -70,8 +70,8 @@ export function ownership(wish, owned) {
 }
 
 // Same series first, then franchise, then IGDB's similar games — and only between games
-// of the same kind (see gameplay.js). Returns { kind, type } or null.
-function relation(wish, owned, franchiseSize) {
+// of the same kind (see gameplay.js). Returns { kind, type } or null. Suggestions use it too.
+export function relation(wish, owned, franchiseSize) {
   const similar = wish.similar?.includes(owned.id) || owned.similar?.includes(wish.id);
   const kind = wish.series?.some(id => owned.series?.includes(id)) ? 'series'
     : wish.franchises?.some(id => owned.franchises?.includes(id) && (similar || (franchiseSize.get(id) ?? 0) <= BROAD_FRANCHISE)) ? 'franchise'

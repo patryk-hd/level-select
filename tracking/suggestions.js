@@ -2,7 +2,9 @@ import { referenceKey } from './domain.js';
 import { orderedQueue, progress } from './compat.js';
 import { connectLibrary, platformKey, isExtra } from '../library/core.js';
 import { copyRating, igdbRating, compareRatings, ratingText, beatHours, steamText } from './score.js';
-import { awardSummary, compareWithAwards } from './awards.js';
+import { awardSummary } from './awards.js';
+import { relation } from './anchors.js';
+import { genreName } from './gameplay.js';
 
 export const SUGGESTION_DEFAULTS = { system: '', source: '', genre: '', intent: 'all', ownership: 'owned', favorites: false, hidden: false, mood: '', length: '', taste: '' };
 
@@ -98,6 +100,9 @@ export function buildSuggestionChoices({ state, catalog, library }) {
     if (item.evidence === 'manual') append(manualByTarget, item.targetId, item);
   }
   const positions = new Map(orderedQueue(state).map((item, index) => [item.targetId, index]));
+  // Your best rating of a game's playthroughs (what you play: tasteProfile).
+  const playRatings = new Map();
+  for (const play of Object.values(state.playthroughs)) if (Number.isFinite(play.rating)) playRatings.set(play.targetId, Math.max(play.rating, playRatings.get(play.targetId) ?? -Infinity));
 
   function add(desc, option) {
     const target = byRef.get(referenceKey(desc.ref)), id = target?.id ?? `target:${referenceKey(desc.ref)}`;
@@ -105,10 +110,11 @@ export function buildSuggestionChoices({ state, catalog, library }) {
       const entry = state.backlog[id], status = target ? progress(state, id) : 'untracked';
       choices.set(id, { id, title: target?.title ?? desc.title, status, priority: entry?.priority ?? 0,
         queued: Boolean(entry), queuePosition: positions.get(id) ?? null, archived: state.wishlist[id]?.decision === 'archived',
-        keys: (target?.refs ?? [desc.ref]).map(referenceKey), options: [] });
+        keys: (target?.refs ?? [desc.ref]).map(referenceKey), playRating: playRatings.get(id) ?? null, options: [] });
     }
     const notes = annotations.get(id) ?? [];
     choices.get(id).triage ??= notes.find(item => item.triage)?.triage ?? null;
+    choices.get(id).enjoyed ??= notes.find(item => item.enjoyed)?.enjoyed ?? null;
     const platforms = [...new Set(desc.platforms.map(platformKey))];
     let ranks = (target?.refs ?? [desc.ref]).filter(ref => ref.provider === 'catalog').map(ref => catalogById.get(ref.id))
       .filter(game => game && platforms.includes(game.systemId)).map(game => ({ id: game.id, systemId: game.systemId, rank: game.rank, confirmed: true, genres: game.genres ?? [] }));
@@ -119,7 +125,7 @@ export function buildSuggestionChoices({ state, catalog, library }) {
       ownershipReason: option.ownershipReason, unavailable: option.unavailable === true,
       hidden: option.hidden === true || notes.some(item => item.hidden === true),
       favorite: option.favorite === true || notes.some(item => item.favorite === true), rating: option.rating ?? null, beatHours: option.beatHours ?? null, steam: option.steam ?? null,
-      cover: option.cover ?? null, summary: option.summary ?? '', igdb: option.igdb ?? null, awards: option.awards ?? null, vgc: option.vgc ?? null,
+      cover: option.cover ?? null, summary: option.summary ?? '', igdb: option.igdb ?? null, awards: option.awards ?? null, vgc: option.vgc ?? null, hours: option.hours ?? 0,
       genres: [...new Set([...(option.genres ?? []), ...ranks.flatMap(rank => rank.genres)])],
       ranks: ranks.filter(rank => Number.isInteger(rank.rank) && rank.rank > 0) });
   }
@@ -131,7 +137,7 @@ export function buildSuggestionChoices({ state, catalog, library }) {
         group: game, owned: true, ownershipReason: 'Copy in your current library import',
         sources: copy.sources, genres: game.genres, favorite: edit.favorite ?? game.favorite, rating: copyRating(copy), beatHours: beatHours(copy.igdb), steam: steamText(copy.steamReviews),
         cover: game.cover ?? null, summary: game.summary ?? '', igdb: copy.igdb ?? null, awards: copy.awards ?? game.awards ?? null, vgc: copy.vgc ?? null,
-        hidden: edit.hidden ?? (game.hidden || copy.hidden), unavailable: copy.available === false || owned.get(referenceKey(ref))?.available === false,
+        hours: (copy.timePlayed ?? 0) / 3600, hidden: edit.hidden ?? (game.hidden || copy.hidden), unavailable: copy.available === false || owned.get(referenceKey(ref))?.available === false,
       });
     }
   }
@@ -176,8 +182,103 @@ export function handledGames(choices) {
   return handled;
 }
 
-// `taste` (from recentTaste) is needed for the "after your recent games" choice.
-export function selectSuggestions(choices, input = {}, { taste = null } = {}) {
+// ---------- must-play: best-rated, most-played, most awarded ----------
+// A game's score (already pulled toward the middle when few rated it) with lifts for how
+// widely it's played, its Game of the Year wins and its place on its system's Game Atlas
+// list: an acclaimed classic everyone has played outranks a slightly higher score from a
+// few hundred ratings. Lifts add 10.5 points at most; an unrated game gets none.
+const compactCount = count => count >= 1000 ? `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k` : String(count);
+// IGDB counts (comparable on every platform), else Steam reviews: about 30 Steam reviews
+// to one IGDB rating for the same games.
+const STEAM_PER_RATING = 30;
+export function mustPlay(option) {
+  const rating = option?.rating; if (!rating) return null;
+  const igdb = option.igdb, ratings = igdb ? (igdb.playersCount ?? 0) + (igdb.criticCount ?? 0) : rating.source === 'steam' ? Math.round(rating.weight / STEAM_PER_RATING) : 0;
+  const votes = igdb ? (igdb.playersCount ?? 0) + 5 * (igdb.criticCount ?? 0) : ratings;
+  // 0 under 100 ratings, 1.5 at 1,000, 3 at 10,000 and more.
+  const popularity = Math.max(0, Math.min(3, (Math.log10(Math.max(votes, 1)) - 2) * 1.5));
+  const summary = awardSummary(option.awards), goty = summary?.gotyWins.length ?? 0;
+  const awards = goty ? 2.5 + 0.75 * (Math.min(goty, 5) - 1) : summary?.categoryWins.length ? Math.min(2, 0.5 + 0.25 * summary.categoryWins.length) : summary ? 0.75 : 0;
+  const best = Math.min(Infinity, ...(option.ranks ?? []).map(rank => rank.rank));
+  const canon = best <= 10 ? 2 : best <= 25 ? 1.5 : best <= 50 ? 1 : best <= 100 ? 0.5 : 0;
+  return { value: rating.exact + popularity + awards + canon, popularity, awards, canon, ratings, goty,
+    must: rating.exact >= 88 && (votes >= 1000 || goty > 0) };
+}
+const mustPlayText = (must, option) => `Must-play: scored ${Math.round(option.rating.exact)}${must.ratings ? ` by ${compactCount(must.ratings)} critics and players` : ''}${must.goty ? `, Game of the Year ×${must.goty}` : ''}`;
+
+// ---------- for you: what you play ----------
+// The games you spent time on, finished or enjoyed, with their IGDB records. A game you
+// disliked, rated 2 or less, or dropped counts against its series instead. Weight 0–1.6:
+// about 1 at 60 hours (half at 7h); a finish counts like 40 hours even with no play time
+// recorded (a game you finished years ago, on a console), plus a bit for finishing it and
+// for enjoying it.
+const BROAD_GENRES = new Set([31, 32, 33]), CORE = genres => (genres ?? []).filter(id => !BROAD_GENRES.has(id));
+// A nudge, not an override: the greatest games stay first, and what you play decides
+// between games of about the same standing.
+const RELATION_LIFT = { series: 3.5, franchise: 2, similar: 1.5 };
+const GENRE_LIFT = 2, FIT_LIMIT = 4.5, DISLIKED_SERIES = 2;
+// Already played for 10 hours or more (and not in your plan): further down the list.
+const PLAYED_ALREADY = 6;
+const profiles = new WeakMap();
+export function tasteProfile(choices) {
+  if (profiles.has(choices)) return profiles.get(choices);
+  const played = [], disliked = [], franchiseSize = new Map(), counted = new Set();
+  for (const choice of choices) {
+    const option = choice.options.find(item => item.igdb?.id); if (!option) continue;
+    if (!counted.has(option.igdb.id)) { counted.add(option.igdb.id); for (const id of option.igdb.franchises ?? []) franchiseSize.set(id, (franchiseSize.get(id) ?? 0) + 1); }
+    const hours = Math.max(0, ...choice.options.map(item => item.hours ?? 0)), finished = choice.status === 'finished';
+    const liked = choice.enjoyed === 'yes' || choice.playRating >= 4;
+    const anchor = { id: choice.id, title: choice.title, igdb: option.igdb, hours, finished, liked };
+    if (choice.enjoyed === 'no' || choice.playRating !== null && choice.playRating <= 2 || choice.status === 'retired') { disliked.push(anchor); continue; }
+    anchor.weight = Math.max(Math.min(1, Math.log2(1 + hours) / 6), finished ? 0.9 : 0) + (finished ? 0.3 : 0) + (liked ? 0.3 : 0);
+    if (hours >= 2 || finished || liked) played.push(anchor);
+  }
+  // Each genre's share of what you play (by weight), and the games to look up by series,
+  // franchise and IGDB's similar games.
+  const total = played.reduce((sum, anchor) => sum + anchor.weight, 0), genres = new Map();
+  for (const anchor of played) for (const id of CORE(anchor.igdb.genres)) genres.set(id, (genres.get(id) ?? 0) + anchor.weight / (total || 1));
+  const index = (anchors, key) => { const map = new Map(); for (const anchor of anchors) for (const id of key(anchor.igdb) ?? []) { if (!map.has(id)) map.set(id, []); map.get(id).push(anchor); } return map; };
+  const lookup = anchors => ({ series: index(anchors, igdb => igdb.series), franchises: index(anchors, igdb => igdb.franchises), ids: index(anchors, igdb => [igdb.id]), similar: index(anchors, igdb => igdb.similar) });
+  const profile = { played, disliked, genres, franchiseSize, liked: lookup(played), against: lookup(disliked) };
+  profiles.set(choices, profile);
+  return profile;
+}
+// The played games a game is related to (series, franchise, IGDB similar), strongest first.
+function related(profile, lookup, igdb) {
+  const near = new Set([...(igdb.series ?? []).flatMap(id => lookup.series.get(id) ?? []), ...(igdb.franchises ?? []).flatMap(id => lookup.franchises.get(id) ?? []),
+    ...(igdb.similar ?? []).flatMap(id => lookup.ids.get(id) ?? []), ...(lookup.similar.get(igdb.id) ?? [])]);
+  const found = [];
+  for (const anchor of near) {
+    // Another copy or version of the same game isn't a related one.
+    if (anchor.igdb.id === igdb.id || anchor.igdb.id === igdb.versionParent || anchor.igdb.versionParent === igdb.id) continue;
+    const link = relation(igdb, anchor.igdb, profile.franchiseSize);
+    if (link) found.push({ anchor, kind: link.kind, lift: RELATION_LIFT[link.kind] * (anchor.weight ?? 1) });
+  }
+  return found.sort((a, b) => b.lift - a.lift);
+}
+const playedText = anchor => anchor.finished ? 'which you finished' : anchor.liked ? 'which you enjoyed' : `which you played for ${Math.round(anchor.hours)}h`;
+const article = name => /^[aeiou]/i.test(name) || /^RPG/.test(name) ? 'an' : 'a';
+// How well a game fits what you play: { lift (up to 4.5), reason } or null.
+export function fitFor(profile, option) {
+  const igdb = option?.igdb; if (!profile?.played.length && !profile?.disliked.length || !igdb?.id) return null;
+  const [link] = related(profile, profile.liked, igdb);
+  const [against] = link?.kind === 'series' ? [] : related(profile, profile.against, igdb).filter(item => item.kind === 'series');
+  // Its genre that takes the biggest share of your play: full lift from about half of it.
+  const [genre, share] = CORE(igdb.genres).map(id => [id, profile.genres.get(id) ?? 0]).sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  const genreLift = GENRE_LIFT * Math.min(1, Math.max(0, share - 0.1) / 0.4);
+  const lift = Math.min(FIT_LIMIT, (link?.lift ?? 0) + genreLift) - (against ? DISLIKED_SERIES : 0);
+  let reason = null;
+  if (link) {
+    const order = link.kind === 'series' && igdb.year && link.anchor.igdb.year && igdb.year !== link.anchor.igdb.year ? (igdb.year < link.anchor.igdb.year ? ' (this one came before it)' : ' (this one came after it)') : '';
+    reason = `For you: ${{ series: 'same series as', franchise: 'same franchise as', similar: 'plays like' }[link.kind]} ${link.anchor.title}, ${playedText(link.anchor)}${order}`;
+  } else if (genreLift >= 1 && genreName(genre)) reason = `For you: ${article(genreName(genre))} ${genreName(genre)}, like much of what you play`;
+  if (against) reason = [reason, `Same series as ${against.anchor.title}, which you didn't enjoy`].filter(Boolean).join(' · ');
+  return lift || reason ? { lift, reason, link: link ?? null } : null;
+}
+
+// `taste` (from recentTaste) is needed for the "after your recent games" choice. `profile`
+// (tasteProfile, worked out from `choices` when not given) lifts games like the ones you play.
+export function selectSuggestions(choices, input = {}, { taste = null, profile = tasteProfile(choices) } = {}) {
   const filters = { ...SUGGESTION_DEFAULTS, ...input }, result = [], handled = handledGames(choices);
   for (const choice of choices) {
     if (choice.archived || ['finished', 'retired'].includes(choice.status)) continue;
@@ -216,12 +317,18 @@ export function selectSuggestions(choices, input = {}, { taste = null } = {}) {
     if (option.favorite) reasons.push('Marked as a favorite');
     if (option.hidden) reasons.push('Hidden game included by your filter');
     if (rank) reasons.push(`List #${rank.rank} on ${rank.systemId} · confirmed catalog match`);
-    result.push({ ...choice, options, option, tier, rank, reasons, similarity: filters.taste === 'more' && taste?.games.length ? similarity(taste, option) : 0 });
+    // Best first: must-play games, lifted toward what you play. A game you've already spent
+    // 10 hours on (and aren't tracking) isn't a new discovery, and fitting your taste says nothing.
+    const hours = Math.max(0, ...choice.options.map(item => item.hours ?? 0)), again = tier === 3 && hours >= 10;
+    const must = mustPlay(option), fit = again ? null : fitFor(profile, option);
+    reasons.splice(1, 0, ...[must?.must && mustPlayText(must, option), fit?.reason, again && `You've already played it for ${Math.round(hours)}h`].filter(Boolean));
+    const score = must ? must.value + (fit?.lift ?? 0) - (again ? PLAYED_ALREADY : 0) : -1;
+    result.push({ ...choice, options, option, tier, rank, reasons, mustPlay: must, fit, score, similarity: filters.taste === 'more' && taste?.games.length ? similarity(taste, option) : 0 });
   }
   result.sort((a, b) => a.tier - b.tier || (a.tier === 0 ? a.queuePosition - b.queuePosition : 0) ||
     // "More like them" puts the closest matches first.
     b.similarity - a.similarity || b.priority - a.priority || Number(b.option.favorite) - Number(a.option.favorite) ||
-    (filters.system ? (a.rank?.rank ?? Infinity) - (b.rank?.rank ?? Infinity) : 0) || compareWithAwards(a.option, b.option) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    (filters.system ? (a.rank?.rank ?? Infinity) - (b.rank?.rank ?? Infinity) : 0) || b.score - a.score || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
   // Two editions of one game (matched to the same IGDB entry) take a single slot.
   const seen = new Set();
   return result.filter(choice => { const key = choice.option.igdb?.id; if (!key) return true; if (seen.has(key)) return false; seen.add(key); return true; });

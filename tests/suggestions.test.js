@@ -6,6 +6,7 @@ import { confirmIdentity, patchAnnotation, setUpNext, moveInQueue } from '../tra
 import { buildSuggestionChoices, selectSuggestions, suggestionFilters, writeSuggestionFilters, drawSuggestion, roulettePool, rememberOffer, recentTaste } from '../tracking/suggestions.js';
 
 import { reviewLibraryMatch } from '../tracking/matches.js';
+import { applyTriage } from '../tracking/triage.js';
 
 const at = '2026-09-14T18:00:00.000Z';
 const catalog = { systems: [{ id: 'snes', name: 'SNES' }, { id: 'ps1', name: 'PlayStation' }], games: [
@@ -235,4 +236,75 @@ test('after your recent games: more of their genres, or something different', ()
   // With no recent games, the choice changes nothing.
   assert.equal(selectSuggestions(choices, { taste: 'more' }, { taste: recentTaste({ ...context, state: emptyState(), choices }) }).length, 5);
   assert.equal(suggestionFilters(new URLSearchParams('suggestTaste=fresh')).taste, 'fresh');
+});
+
+// ---------- best first: must-play, then what you play ----------
+const RDR_SERIES = 2100, OPEN_WORLD = 38;
+function owned(id, name, igdb, extra = {}) {
+  return { id, name, platforms: ['PlayStation 4'], genres: [], hidden: false, favorite: false,
+    copies: [{ id: `${id}-copy`, name, platforms: ['PlayStation 4'], sources: ['PlayStation'], hidden: false, igdb, ...extra }] };
+}
+const record = (id, year, players, playersCount, more = {}) => ({ id, year, players, playersCount, critic: null, criticCount: 0, genres: [5, 31], themes: [OPEN_WORLD], perspectives: [2], series: [], franchises: [], similar: [], ...more });
+const picks = (library, state = emptyState()) => selectSuggestions(buildSuggestionChoices({ state, catalog: { systems: [], games: [] }, library }));
+const goty = [{ ceremony: 'The Game Awards', name: 'Game of the Year', year: 2018, won: true, goty: true }];
+
+test('any, any, any: the best-rated games played by the most people, with the most awards, come first', () => {
+  const library = [
+    owned('niche', 'Niche Gem', record(1, 2019, 94, 300)),
+    owned('classic', 'Acclaimed Classic', record(2, 2018, 92, 6000, { critic: 95, criticCount: 120 }), { awards: goty }),
+    owned('popular', 'Popular Hit', record(3, 2017, 91, 8000)),
+  ];
+  const result = picks(library);
+  assert.deepEqual(titles(result), ['Acclaimed Classic', 'Popular Hit', 'Niche Gem']);
+  assert.ok(result[0].reasons.includes('Must-play: scored 92 by 6.1k critics and players, Game of the Year ×1'));
+  // A high score from a few hundred ratings isn't called a must-play.
+  assert.ok(!result[2].reasons.some(reason => reason.startsWith('Must-play')));
+  assert.ok(result[0].mustPlay.value > result[0].option.rating.exact);
+});
+
+test('what you play nudges the order: another game in the series of one you played a lot, then your genres', () => {
+  const rdr2 = owned('rdr2', 'Red Dead Redemption 2', record(25076, 2018, 93, 5000, { series: [RDR_SERIES], similar: [434] }), { timePlayed: 55 * 3600 });
+  const rdr = owned('rdr', 'Red Dead Redemption', record(434, 2010, 89, 2500, { series: [RDR_SERIES] }));
+  const other = owned('other', 'Unrelated Puzzler', record(9, 2015, 90, 2500, { genres: [9], themes: [], perspectives: [3] }));
+  const result = picks([rdr2, rdr, other]);
+  // Red Dead Redemption 2 itself has 55 hours: not a new discovery.
+  assert.deepEqual(titles(result), ['Red Dead Redemption', 'Unrelated Puzzler', 'Red Dead Redemption 2']);
+  assert.ok(result[0].reasons.includes('For you: same series as Red Dead Redemption 2, which you played for 55h (this one came before it)'));
+  assert.ok(result[2].reasons.includes("You've already played it for 55h"));
+  // A nudge, not an override: a clearly better game still leads.
+  const best = owned('best', 'Masterpiece', record(10, 2017, 97, 9000, { genres: [9], themes: [], perspectives: [3] }), { awards: goty });
+  assert.equal(titles(picks([rdr2, rdr, other, best]))[0], 'Masterpiece');
+  // No series link: a game in the genres you play most still gets a lift and says why.
+  const shooter = owned('shooter', 'Another Shooter', record(11, 2016, 90, 2500));
+  const lifted = picks([rdr2, shooter, other]);
+  assert.deepEqual(titles(lifted).slice(0, 2), ['Another Shooter', 'Unrelated Puzzler']);
+  assert.ok(lifted[0].reasons.includes('For you: a shooter, like much of what you play'));
+});
+
+test('a series you didn\'t enjoy counts against its other games; a game you barely touched says nothing', () => {
+  const tried = owned('tried', 'Tried Once', record(20, 2012, 90, 3000, { series: [77] }), { timePlayed: 3600 });
+  const sequel = owned('sequel', 'Tried Once 2', record(21, 2015, 90, 3000, { series: [77] }));
+  const peer = owned('peer', 'Peer Game', record(22, 2015, 90, 3000, { genres: [9], themes: [], perspectives: [3] }));
+  // One hour played: not enough to say anything about the series.
+  let result = picks([tried, sequel, peer]);
+  assert.ok(!result.some(choice => choice.reasons.some(reason => reason.startsWith('For you'))));
+  const state = patchAnnotation(emptyState(), { ref: { provider: 'playnite', id: 'tried-copy' }, title: 'Tried Once', platforms: ['PlayStation 4'] }, { enjoyed: 'no' });
+  result = picks([tried, sequel, peer], state);
+  const sequelPick = result.find(choice => choice.title === 'Tried Once 2'), peerPick = result.find(choice => choice.title === 'Peer Game');
+  assert.ok(sequelPick.reasons.includes("Same series as Tried Once, which you didn't enjoy"));
+  assert.ok(sequelPick.score < peerPick.score);
+});
+
+test('"Already played" (a game finished years ago, no hours) leaves suggestions and counts toward its series', () => {
+  const ff7 = owned('ff7', 'Final Fantasy VII', record(427, 1997, 91, 1600, { genres: [12], themes: [17], perspectives: [3], series: [72] }));
+  const ff9 = owned('ff9', 'Final Fantasy IX', record(428, 2000, 87, 990, { genres: [12], themes: [17], perspectives: [3], series: [72] }));
+  const peer = owned('peer', 'Same-Score Platformer', record(30, 2000, 87, 990, { genres: [8], themes: [], perspectives: [4] }));
+  let state = emptyState(), choices = buildSuggestionChoices({ state, catalog: { systems: [], games: [] }, library: [ff7, ff9, peer] });
+  assert.ok(titles(selectSuggestions(choices)).includes('Final Fantasy VII'));
+  const choice = selectSuggestions(choices).find(item => item.title === 'Final Fantasy VII');
+  ({ state } = applyTriage(state, choice, 'played', { at, eventId: 'played-ff7', today: '2026-12-02' }));
+  const result = picks([ff7, ff9, peer], state);
+  assert.ok(!titles(result).includes('Final Fantasy VII'));
+  assert.deepEqual(titles(result), ['Final Fantasy IX', 'Same-Score Platformer']);
+  assert.ok(result[0].reasons.includes('For you: same series as Final Fantasy VII, which you finished (this one came after it)'));
 });
