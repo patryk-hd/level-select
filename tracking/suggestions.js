@@ -211,20 +211,30 @@ const mustPlayText = (must, option) => `Must-play: scored ${Math.round(option.ra
 // disliked, rated 2 or less, or dropped counts against its series instead. Weight 0–1.6:
 // about 1 at 60 hours (half at 7h); a finish counts like 40 hours even with no play time
 // recorded (a game you finished years ago, on a console), plus a bit for finishing it and
-// for enjoying it.
+// for enjoying it. Your favourite games (favourites.js) count most of all: 1.8 for your top
+// three, 1.5 for the rest, however long ago you played them.
 const BROAD_GENRES = new Set([31, 32, 33]), CORE = genres => (genres ?? []).filter(id => !BROAD_GENRES.has(id));
 // A nudge, not an override: the greatest games stay first, and what you play decides
 // between games of about the same standing.
 const RELATION_LIFT = { series: 3.5, franchise: 2, similar: 1.5 };
-const GENRE_LIFT = 2, FIT_LIMIT = 4.5, DISLIKED_SERIES = 2;
+// A favourite game's series, franchise or look-alikes may lift a bit more (6): they say most
+// about you, and still don't overtake the greatest games.
+const GENRE_LIFT = 2, FIT_LIMIT = 4.5, FAVOURITE_LIMIT = 6, DISLIKED_SERIES = 2;
 // Already played for 10 hours or more (and not in your plan): further down the list.
 const PLAYED_ALREADY = 6;
+const FAVOURITE_WEIGHT = [1.8, 1.8, 1.8], FAVOURITE_REST = 1.5;
 const profiles = new WeakMap();
-export function tasteProfile(choices) {
-  if (profiles.has(choices)) return profiles.get(choices);
-  const played = [], disliked = [], franchiseSize = new Map(), counted = new Set();
+export function tasteProfile(choices, favourites = []) {
+  const known = profiles.get(choices);
+  if (known?.favourites === favourites || known && !known.favourites.length && !favourites.length) return known.profile;
+  const played = favourites.map((favourite, index) => ({ id: `favourite:${favourite.igdb.id}`, title: favourite.title, igdb: favourite.igdb, hours: 0, finished: false, liked: true,
+    favourite: true, weight: FAVOURITE_WEIGHT[index] ?? FAVOURITE_REST }));
+  const favouriteIds = new Set(favourites.flatMap(favourite => [favourite.igdb.id, favourite.igdb.versionParent].filter(Boolean)));
+  const disliked = [], franchiseSize = new Map(), counted = new Set();
   for (const choice of choices) {
     const option = choice.options.find(item => item.igdb?.id); if (!option) continue;
+    // A favourite you also own already counts, as a favourite.
+    if (favouriteIds.has(option.igdb.id)) continue;
     if (!counted.has(option.igdb.id)) { counted.add(option.igdb.id); for (const id of option.igdb.franchises ?? []) franchiseSize.set(id, (franchiseSize.get(id) ?? 0) + 1); }
     const hours = Math.max(0, ...choice.options.map(item => item.hours ?? 0)), finished = choice.status === 'finished';
     const liked = choice.enjoyed === 'yes' || choice.playRating >= 4;
@@ -239,8 +249,8 @@ export function tasteProfile(choices) {
   for (const anchor of played) for (const id of CORE(anchor.igdb.genres)) genres.set(id, (genres.get(id) ?? 0) + anchor.weight / (total || 1));
   const index = (anchors, key) => { const map = new Map(); for (const anchor of anchors) for (const id of key(anchor.igdb) ?? []) { if (!map.has(id)) map.set(id, []); map.get(id).push(anchor); } return map; };
   const lookup = anchors => ({ series: index(anchors, igdb => igdb.series), franchises: index(anchors, igdb => igdb.franchises), ids: index(anchors, igdb => [igdb.id]), similar: index(anchors, igdb => igdb.similar) });
-  const profile = { played, disliked, genres, franchiseSize, liked: lookup(played), against: lookup(disliked) };
-  profiles.set(choices, profile);
+  const profile = { played, disliked, genres, franchiseSize, favouriteIds, liked: lookup(played), against: lookup(disliked) };
+  profiles.set(choices, { favourites, profile });
   return profile;
 }
 // The played games a game is related to (series, franchise, IGDB similar), strongest first.
@@ -256,9 +266,9 @@ function related(profile, lookup, igdb) {
   }
   return found.sort((a, b) => b.lift - a.lift);
 }
-const playedText = anchor => anchor.finished ? 'which you finished' : anchor.liked ? 'which you enjoyed' : `which you played for ${Math.round(anchor.hours)}h`;
+const playedText = anchor => anchor.favourite ? 'one of your favourite games' : anchor.finished ? 'which you finished' : anchor.liked ? 'which you enjoyed' : `which you played for ${Math.round(anchor.hours)}h`;
 const article = name => /^[aeiou]/i.test(name) || /^RPG/.test(name) ? 'an' : 'a';
-// How well a game fits what you play: { lift (up to 4.5), reason } or null.
+// How well a game fits what you play: { lift (up to 4.5, 6 through a favourite), reason } or null.
 export function fitFor(profile, option) {
   const igdb = option?.igdb; if (!profile?.played.length && !profile?.disliked.length || !igdb?.id) return null;
   const [link] = related(profile, profile.liked, igdb);
@@ -266,7 +276,7 @@ export function fitFor(profile, option) {
   // Its genre that takes the biggest share of your play: full lift from about half of it.
   const [genre, share] = CORE(igdb.genres).map(id => [id, profile.genres.get(id) ?? 0]).sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
   const genreLift = GENRE_LIFT * Math.min(1, Math.max(0, share - 0.1) / 0.4);
-  const lift = Math.min(FIT_LIMIT, (link?.lift ?? 0) + genreLift) - (against ? DISLIKED_SERIES : 0);
+  const lift = Math.min(link?.anchor.favourite ? FAVOURITE_LIMIT : FIT_LIMIT, (link?.lift ?? 0) + genreLift) - (against ? DISLIKED_SERIES : 0);
   let reason = null;
   if (link) {
     const order = link.kind === 'series' && igdb.year && link.anchor.igdb.year && igdb.year !== link.anchor.igdb.year ? (igdb.year < link.anchor.igdb.year ? ' (this one came before it)' : ' (this one came after it)') : '';
@@ -300,6 +310,8 @@ export function selectSuggestions(choices, input = {}, { taste = null, profile =
     // Games you triaged as "not for me" stay out of suggestions until you change your mind.
     if (tier === 3 && choice.triage?.decision === 'pass') continue;
     if (tier === 3 && option.igdb?.id && handled.has(option.igdb.id)) continue;
+    // Nor your favourite games: you know them already.
+    if (tier === 3 && [option.igdb?.id, option.igdb?.versionParent].some(id => id && profile?.favouriteIds?.has(id))) continue;
     const reasons = [tier === 0 ? `Your Up Next choice #${choice.queuePosition + 1}` : continuing ? (choice.status === 'paused' ? 'You paused this playthrough; resume when ready' : 'You marked this playthrough as playing') : tier === 2 ? 'You selected this game for your backlog' : option.ranks.length ? 'Rediscover an owned game from a curated system list' : 'Explore a game you already own', option.ownershipReason];
     if (choice.priority) reasons.push(`Your priority: ${['Normal', 'Interested', 'Want soon', 'Highest'][choice.priority]}`);
     if (option.rating) reasons.push(`${ratingText(option.rating)} · via ${option.rating.via}`);

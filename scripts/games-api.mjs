@@ -7,6 +7,10 @@ import { igdbClient } from '../ranking/igdb-client.mjs';
 import { readOwnedGroups } from './snapshot.mjs';
 import { correctionOf, saveCorrection, setCorrectionCover, resetCorrection } from './corrections.mjs';
 import { previewList, addList } from './game-list.mjs';
+import { compactGame } from '../ranking/igdb-match.mjs';
+import { favouriteFrom } from '../tracking/favourites.js';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { readAtlas, systemName, searchAtlas, searchIgdb, searchSteam, combineResults, addGame, getGame, editGame, removeGame, setCover, readCover, COVER_ROUTE, COVER_LIMIT } from './manual-games.mjs';
 
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
@@ -32,6 +36,24 @@ async function search(root, query, { fetchImpl = fetch } = {}) {
   const answer = { results: combineResults(primary, atlas), igdb: Boolean(keys.igdb), note };
   if (!note) { recent.set(cacheKey, answer); if (recent.size > 200) recent.delete(recent.keys().next().value); }
   return answer;
+}
+
+// A favourite game (Play → What should I play?) from a search result: its IGDB record from
+// your local IGDB data (library/data/igdb.json), else from IGDB with your keys. A Game
+// Atlas pick goes by the Atlas's IGDB link, a Steam pick by its app.
+const FAVOURITE_FIELDS = 'name,game_type,first_release_date,version_parent,collections,franchise,franchises,similar_games,genres,themes,player_perspectives';
+async function favourite(root, { title, igdbId, atlasId, steamAppId }) {
+  const local = JSON.parse(await readFile(path.join(root, 'library/data/igdb.json'), 'utf8').catch(() => '{}')).games ?? {};
+  let id = Number(igdbId) || null;
+  if (!id && atlasId) id = (await readAtlas(root)).games.find(game => game.id === String(atlasId))?.reviews?.igdb?.id ?? null;
+  if (!id && steamAppId) id = Object.values(local).find(game => game.steam?.includes(String(steamAppId)))?.id ?? null;
+  let record = id ? local[id] ?? null : null;
+  if (!record && id) {
+    const keys = await scoreKeys(root);
+    if (keys.igdb) { const client = await igdbClient(keys.igdb), [game] = await client.query('games', `fields ${FAVOURITE_FIELDS}; where id = ${id}; limit 1;`); if (game) record = compactGame(game); }
+  }
+  if (!record) throw new Error('Level Select doesn’t know this game’s series and genres yet. Pick it from your library, or add your IGDB keys (Import games → Scores) to pick any game.');
+  return favouriteFrom(title || record.name, record);
 }
 
 // Your library with your fixes and added games (to spot duplicates), and as imported.
@@ -86,6 +108,7 @@ export async function handleGames(req, res, { root, port, startUpdate }) {
         const result = await addList(root, input, context);
         send(res, 200, { ...result, update: result.added ? startUpdate({ skipSync: true }) : false }); break;
       }
+      case 'favourite': send(res, 200, { favourite: await favourite(root, body) }); break;
       case 'get': send(res, 200, { game: await getGame(root, body.id) }); break;
       case 'edit': send(res, 200, { game: await editGame(root, body.id, body.game, { owned: await library(root) }) }); break;
       // Fixes to imported games. A new title or year may match another IGDB game: the update

@@ -6,6 +6,7 @@ import { REWARD_SECTIONS, validateRewards, reconcileRewards, mergeRewardProfiles
 import { CHALLENGE_SECTIONS, validateChallenges } from './challenges.js';
 import { MATCH_SECTIONS, validateMatchReviews } from './matches.js';
 import { validateListGoals, mergeListGoals, validateListAwards } from './goals.js';
+import { validateFavourites } from './favourites.js';
 
 export const BACKUP_FORMAT = 'retro-library-tracking';
 export const MAX_BACKUP_BYTES = 5_000_000;
@@ -155,8 +156,9 @@ export function validateState(value) {
     assert(session?.targetIds.includes(event.targetId), 'Review event refers to a missing session or game.');
   }
   assert(record(value.settings), 'Invalid settings.'); list(value.settings.pinnedSystems, 1000);
-  assert(Object.keys(value.settings).every(key => ['pinnedSystems', 'gamificationVisible', 'upNextLimit', 'playingLimit', 'wishlistGoal', 'wishlistGoalFrom', 'listGoals'].includes(key)), 'Unsupported tracking settings. Keep the original backup.');
+  assert(Object.keys(value.settings).every(key => ['pinnedSystems', 'gamificationVisible', 'upNextLimit', 'playingLimit', 'wishlistGoal', 'wishlistGoalFrom', 'listGoals', 'favourites'].includes(key)), 'Unsupported tracking settings. Keep the original backup.');
   validateListGoals(value.settings.listGoals);
+  validateFavourites(value.settings.favourites);
   for (const key of ['upNextLimit', 'playingLimit']) if (key in value.settings) assert(Number.isInteger(value.settings[key]) && value.settings[key] >= 1 && value.settings[key] <= 50, 'Choose a suggested limit between 1 and 50.');
   for (const key of ['wishlistGoal', 'wishlistGoalFrom']) if (key in value.settings) assert(Number.isInteger(value.settings[key]) && value.settings[key] >= 0 && value.settings[key] <= 100000, 'Invalid wishlist goal.');
   value.settings.pinnedSystems.forEach(requireId); bool(value.settings.gamificationVisible);
@@ -198,7 +200,7 @@ export function previewMerge(current, incoming) {
     if (!Object.hasOwn(current[section], id)) additions.push({ section, id });
     else if (section!=='rewardLedger' && stable(current[section][id]) !== stable(entry)) conflicts.push({ section, id, current: clone(current[section][id]), incoming: clone(entry) });
   }
-  if (['gamificationVisible', 'upNextLimit', 'playingLimit', 'wishlistGoal', 'wishlistGoalFrom'].some(key => current.settings[key] !== incoming.settings[key])) conflicts.push({ section: 'settings', id: 'settings', current: clone(current.settings), incoming: clone(incoming.settings) });
+  if (['gamificationVisible', 'upNextLimit', 'playingLimit', 'wishlistGoal', 'wishlistGoalFrom'].some(key => current.settings[key] !== incoming.settings[key]) || stable(current.settings.favourites ?? []) !== stable(incoming.settings.favourites ?? [])) conflicts.push({ section: 'settings', id: 'settings', current: clone(current.settings), incoming: clone(incoming.settings) });
   return { additions, conflicts, unresolved: Object.values(incoming.targets).filter(target => target.unresolved).map(target => ({ id: target.id, title: target.title })) };
 }
 
