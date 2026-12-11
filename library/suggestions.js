@@ -1,12 +1,13 @@
 import { escapeHtml as esc } from '../lib.js';
-import { selectSuggestions, suggestionFacets, suggestionFilters, writeSuggestionFilters, roulettePool, drawSuggestion, rememberOffer, recentTaste, MOODS, LENGTHS, TASTES } from '../tracking/suggestions.js';
+import { selectSuggestions, suggestionFacets, suggestionFilters, writeSuggestionFilters, roulettePool, drawSuggestion, rememberOffer, recentTaste, tasteProfile, MOODS, LENGTHS, TASTES } from '../tracking/suggestions.js';
+import { renderFavourites, openFavourites } from './favourites.js';
 import { vgcLineHtml, awardSealHtml, ratingHoverHtml } from './score-ui.js';
 import { hoverAttr } from './hovercard.js';
 import { localDate } from './wishlist-planning.js';
 
 export function setupSuggestions({ client, openChoice, onRouteChange }) {
   const $ = id => document.getElementById(id), storageKey = `retro-library.roulette.v1:${client.namespace}`;
-  let recent = [], choices = [], selected = [], drawn = null, sessionOnly = false, taste = null;
+  let recent = [], choices = [], selected = [], drawn = null, sessionOnly = false, taste = null, profile = null;
   try {
     const raw = sessionStorage.getItem(storageKey);
     const value = raw && raw.length < 100000 ? JSON.parse(raw) : [];
@@ -45,7 +46,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     document.querySelector('[data-tonight="mood"]').innerHTML = chips('mood', MOODS);
     document.querySelector('[data-tonight="length"]').innerHTML = chips('length', LENGTHS);
     const counts = new Map();
-    for (const choice of selectSuggestions(choices, { ...filters, genre: '' }, { taste })) for (const genre of new Set(choice.options.flatMap(option => option.genres))) if (!NOT_A_GENRE.has(genre)) counts.set(genre, (counts.get(genre) ?? 0) + 1);
+    for (const choice of selectSuggestions(choices, { ...filters, genre: '' }, { taste, profile })) for (const genre of new Set(choice.options.flatMap(option => option.genres))) if (!NOT_A_GENRE.has(genre)) counts.set(genre, (counts.get(genre) ?? 0) + 1);
     const genres = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, GENRE_CHIPS);
     if (filters.genre && !genres.some(([genre]) => genre === filters.genre)) genres.push([filters.genre, counts.get(filters.genre) ?? 0]);
     document.querySelector('[data-tonight="genre"]').innerHTML = chips('genre', Object.fromEntries(genres.map(([genre, count]) => [genre, { label: genre, hint: String(count) }])));
@@ -70,6 +71,10 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     const state = client.snapshot();
     choices = client.suggestionChoices();
     taste = recentTaste({ state, catalog: client.catalog, choices });
+    // Your favourite games teach suggestions your taste (favourites.js).
+    const favourites = state.settings.favourites ?? [];
+    profile = tasteProfile(choices, favourites);
+    renderFavourites($('playFavourites'), favourites);
     const facets = suggestionFacets(choices, client.catalog);
     selectOptions('suggestSystem', facets.systems, filters.system, 'All systems');
     selectOptions('suggestSource', facets.sources.map(id => ({ id, label: id })), filters.source, 'Any store / source');
@@ -77,7 +82,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     $('suggestIntent').value = filters.intent; $('suggestOwnership').value = filters.ownership;
     $('suggestFavorites').checked = filters.favorites; $('suggestHidden').checked = filters.hidden;
     renderTonight(filters);
-    selected = selectSuggestions(choices, filters, { taste });
+    selected = selectSuggestions(choices, filters, { taste, profile });
     // Games in progress already sit in Continue above. With "Consider everything", Tonight
     // offers games you haven't planned yet (Up Next and your backlog are in My plan); choose
     // "Choose from my backlog" or "Continue playing" to pick from those here instead.
@@ -126,6 +131,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     notice.innerHTML = played ? `Marked <strong>${esc(played.choice.title)}</strong> as played before; it now counts toward what you like. <button type="button" class="text-button" data-played-undo>Undo</button>` : '';
   }
   $('playSuggestions').onclick = async event => {
+    if (event.target.closest('[data-favourites-edit]')) { if (await openFavourites(client)) render(); return; }
     const skip = event.target.closest('[data-not-tonight]');
     if (skip) { dismissTonight(skip.dataset.notTonight); render(); return; }
     const done = event.target.closest('[data-played]');
