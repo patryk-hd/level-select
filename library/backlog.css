@@ -37,3 +37,4 @@
 @media(max-width:600px){.progress-level{grid-template-columns:1fr}}
 .suggestion-played{margin:.8rem 0 0;color:var(--muted);font-size:.9rem}.suggestion-played strong{color:var(--text)}
 .suggestion-played button{min-height:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.suggestion-pager{display:flex;align-items:center;justify-content:center;gap:1rem;margin:1rem 0 0}.suggestion-pager[hidden]{display:none}.suggestion-pager span{color:var(--muted);font-size:.875rem;min-width:4.5em;text-align:center}.suggestion-pager button{white-space:nowrap}@media (max-width:480px){.suggestion-pager{gap:.5rem}.suggestion-pager button{padding-left:.7rem;padding-right:.7rem}}

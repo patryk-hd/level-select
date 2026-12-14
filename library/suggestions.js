@@ -7,6 +7,20 @@ import { localDate } from './wishlist-planning.js';
 export function setupSuggestions({ client, openChoice, onRouteChange }) {
   const $ = id => document.getElementById(id), storageKey = `retro-library.roulette.v1:${client.namespace}`;
   let recent = [], choices = [], selected = [], drawn = null, sessionOnly = false, taste = null;
+  // Tonight's picks, three at a time: Show 3 more and Previous 3 page through them. Changing a
+  // filter starts again from the top; Not tonight and Already played keep your place.
+  const PER_PAGE = 3;
+  let tonight = [], page = 0, pageFor = null;
+  function renderPicks() {
+    const pages = Math.max(1, Math.ceil(tonight.length / PER_PAGE));
+    page = Math.min(page, pages - 1);
+    const first = page * PER_PAGE, shown = tonight.slice(first, first + PER_PAGE), n = value => value.toLocaleString();
+    $('suggestionCount').textContent = !tonight.length ? '' : page ? `Picks ${n(first + 1)}–${n(first + shown.length)} of ${n(tonight.length)} games that fit` : `Top ${shown.length} of ${n(tonight.length)} games that fit`;
+    $('suggestionCards').innerHTML = shown.length ? shown.map((choice, index) => card(choice, 'suggestion', first + index)).join('') : '<p class="suggestion-empty">No games match. Try another system or source, include manually planned games, or add an owned game. Unknown metadata never counts as a filter match.</p>';
+    const pager = $('suggestionPager');
+    pager.hidden = tonight.length <= PER_PAGE;
+    pager.innerHTML = pager.hidden ? '' : `<button type="button" data-picks="-1"${page ? '' : ' disabled'}>← Previous ${PER_PAGE}</button><span>${n(page + 1)} of ${n(pages)}</span><button type="button" data-picks="1"${page < pages - 1 ? '' : ' disabled'}>Show ${PER_PAGE} more →</button>`;
+  }
   try {
     const raw = sessionStorage.getItem(storageKey);
     const value = raw && raw.length < 100000 ? JSON.parse(raw) : [];
@@ -83,11 +97,11 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     // "Choose from my backlog" or "Continue playing" to pick from those here instead.
     const skipped = readTonight(), discovering = filters.intent === 'all';
     const fits = selected.filter(choice => !skipped.has(choice.id) && (filters.intent === 'continue' || !['playing', 'paused'].includes(choice.status)));
-    const tonight = discovering ? fits.filter(choice => choice.tier === 3) : fits;
+    tonight = discovering ? fits.filter(choice => choice.tier === 3) : fits;
+    if (pageFor !== location.search) { page = 0; pageFor = location.search; }
     const lead = discovering ? 'Games you haven’t planned yet. ' : 'Up Next comes first, then games you\'re playing, then your backlog priorities and favorites. ';
-    $('suggestionCount').textContent = tonight.length ? `Top 3 of ${tonight.length.toLocaleString()} games that fit` : '';
     $('suggestionOrder').textContent = `${lead}${filters.system ? `On ${systemNames.get(filters.system) ?? filters.system}, curated list positions come first. ` : ''}${discovering ? 'Must-play games first' : 'After that, must-play games first'}: the best-rated, most played and most awarded, nudged toward the series and genres you play most.${discovering ? ' Your Up Next and backlog are in My plan, or choose “Choose from my backlog” in the filters.' : ''}${filters.mood ? ' Moods are a guess from each game\'s genres.' : ''}${filters.taste && taste.games.length ? ` ${filters.taste === 'more' ? 'More like' : 'Something other than'} your recent games, by genre.` : ''}${filters.length ? ' Games without a known length are left out while a length is chosen.' : ''}`;
-    $('suggestionCards').innerHTML = tonight.length ? tonight.slice(0, 3).map((choice, index) => card(choice, 'suggestion', index)).join('') : '<p class="suggestion-empty">No games match. Try another system or source, include manually planned games, or add an owned game. Unknown metadata never counts as a filter match.</p>';
+    renderPicks();
     renderDraw();
   }
   $('suggestionFilters').onchange = () => {
@@ -126,6 +140,15 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     notice.innerHTML = played ? `Marked <strong>${esc(played.choice.title)}</strong> as played before; it now counts toward what you like. <button type="button" class="text-button" data-played-undo>Undo</button>` : '';
   }
   $('playSuggestions').onclick = async event => {
+    const turn = event.target.closest('[data-picks]');
+    if (turn) {
+      page += Number(turn.dataset.picks); renderPicks();
+      // Keep your place: the same button (or the other one, at either end) stays focused.
+      const again = $('suggestionPager').querySelector(`[data-picks="${turn.dataset.picks}"]:not(:disabled)`) ?? $('suggestionPager').querySelector('[data-picks]:not(:disabled)');
+      again?.focus();
+      $('suggestionCount').scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      return;
+    }
     const skip = event.target.closest('[data-not-tonight]');
     if (skip) { dismissTonight(skip.dataset.notTonight); render(); return; }
     const done = event.target.closest('[data-played]');
