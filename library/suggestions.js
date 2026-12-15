@@ -8,8 +8,9 @@ import { localDate } from './wishlist-planning.js';
 export function setupSuggestions({ client, openChoice, onRouteChange }) {
   const $ = id => document.getElementById(id), storageKey = `retro-library.roulette.v1:${client.namespace}`;
   let recent = [], choices = [], selected = [], drawn = null, sessionOnly = false, taste = null, profile = null;
-  // Tonight's picks, three at a time: Show 3 more and Previous 3 page through them. Changing a
-  // filter starts again from the top; Not tonight and Already played keep your place.
+  // Tonight's picks, three at a time: Show 3 more and Previous 3 page through them, and
+  // Back to top 3 returns to the start. Changing a filter starts again from the top too; Not
+  // tonight and Already played keep your place.
   const PER_PAGE = 3;
   let tonight = [], page = 0, pageFor = null;
   function renderPicks() {
@@ -20,7 +21,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     $('suggestionCards').innerHTML = shown.length ? shown.map((choice, index) => card(choice, 'suggestion', first + index)).join('') : '<p class="suggestion-empty">No games match. Try another system or source, include manually planned games, or add an owned game. Unknown metadata never counts as a filter match.</p>';
     const pager = $('suggestionPager');
     pager.hidden = tonight.length <= PER_PAGE;
-    pager.innerHTML = pager.hidden ? '' : `<button type="button" data-picks="-1"${page ? '' : ' disabled'}>← Previous ${PER_PAGE}</button><span>${n(page + 1)} of ${n(pages)}</span><button type="button" data-picks="1"${page < pages - 1 ? '' : ' disabled'}>Show ${PER_PAGE} more →</button>`;
+    pager.innerHTML = pager.hidden ? '' : `<button type="button" data-picks="start"${page ? '' : ' disabled'}>⇤ Back to top ${PER_PAGE}</button><button type="button" data-picks="-1"${page ? '' : ' disabled'}>← Previous ${PER_PAGE}</button><span>${n(page + 1)} of ${n(pages)}</span><button type="button" data-picks="1"${page < pages - 1 ? '' : ' disabled'}>Show ${PER_PAGE} more →</button>`;
   }
   try {
     const raw = sessionStorage.getItem(storageKey);
@@ -148,7 +149,7 @@ export function setupSuggestions({ client, openChoice, onRouteChange }) {
     if (event.target.closest('[data-favourites-edit]')) { if (await openFavourites(client)) render(); return; }
     const turn = event.target.closest('[data-picks]');
     if (turn) {
-      page += Number(turn.dataset.picks); renderPicks();
+      page = turn.dataset.picks === 'start' ? 0 : page + Number(turn.dataset.picks); renderPicks();
       // Keep your place: the same button (or the other one, at either end) stays focused.
       const again = $('suggestionPager').querySelector(`[data-picks="${turn.dataset.picks}"]:not(:disabled)`) ?? $('suggestionPager').querySelector('[data-picks]:not(:disabled)');
       again?.focus();
