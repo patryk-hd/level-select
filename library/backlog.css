@@ -37,3 +37,4 @@
 @media(max-width:600px){.progress-level{grid-template-columns:1fr}}
 .suggestion-played{margin:.8rem 0 0;color:var(--muted);font-size:.9rem}.suggestion-played strong{color:var(--text)}
 .suggestion-played button{min-height:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.play-favourites p{margin:0 0 1rem;color:var(--muted);font-size:.9rem;line-height:1.7}.play-favourites strong{color:var(--text)}.play-favourites .eyebrow{margin-right:.4rem}.play-favourite{display:inline-block;margin-right:.6rem;color:var(--text)}.play-favourites .text-button{min-height:0;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
