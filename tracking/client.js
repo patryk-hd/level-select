@@ -14,6 +14,7 @@ import { editPlaythrough, writeJournal } from './history.js';
 import { enableRewards, rewardTransition, setRewardPreferences, saveWeeklyGoal, linkRewardIdentity, unlinkRewardIdentity, rewardTotal, rewardChanges, levelProgress, profileFor } from './rewards.js';
 import { previewChallenge, substitutionPreview, acceptChallenge, archiveChallenge, challengeFacets, challengeListCounts } from './challenges.js';
 import { addListGoal, removeListGoal, finishedCatalogIds, captureListAwards } from './goals.js';
+import { favouriteFrom, validateFavourites } from './favourites.js';
 import { buildSuggestionChoices } from './suggestions.js';
 
 const stamp = () => ({ at: new Date().toISOString(), eventId: crypto.randomUUID() });
@@ -190,6 +191,11 @@ async function initialize() {
     annotate(provider, id, patch, expected) { return update(state => patchAnnotation(state, descriptor(provider, id), patch, expected)); },
     copyGroupNotes(options) { return update(state => copyGroupNotes(state, library, options)); },
     flag(id, patch) { return update(state => patchCatalog(state, descriptor('catalog', id), patch, stamp())); },
+    // Your favourite games, in order (favourites.js); an empty list removes them.
+    setFavourites(list) {
+      const next = list.map(item => favouriteFrom(item.title, item.igdb)); validateFavourites(next);
+      return update(state => { if (next.length) state.settings.favourites = next; else delete state.settings.favourites; return state; });
+    },
     pin(id) { return update(state => { const pins = state.settings.pinnedSystems; state.settings.pinnedSystems = pins.includes(id) ? pins.filter(pin => pin !== id) : [...pins, id]; return state; }); },
     removeWishlist(ids, removed) {
       return update(state => {
