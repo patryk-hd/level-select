@@ -34,6 +34,16 @@ export function markPlayed(current, descriptor, status, { at, eventIds, playthro
   return { state, playthroughId: id, dated: false, created: !active };
 }
 
+// "I'm playing this": starts a game, resumes a paused one, or begins a replay of one you
+// finished. A game you are already playing stays as it is.
+export function startPlaying(current, descriptor, { at, eventId, playthroughId }) {
+  const state = clone(current), target = ensureTarget(state, descriptor), active = activePlay(state, target.id);
+  if (active?.status === 'playing') return state;
+  return active
+    ? applyCommand(state, { type: 'status', targetId: target.id, playthroughId: active.id, status: 'playing', at, eventId })
+    : applyCommand(state, { type: 'start', targetId: target.id, playthroughId, playedSource: descriptor.ref, playedPlatforms: descriptor.platforms ?? [], at, eventId });
+}
+
 // Undo for quick actions and triage: what these games' plan records looked like before.
 export function planPoint(state, targetIds) {
   const ids = [].concat(targetIds);
