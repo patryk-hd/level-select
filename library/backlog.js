@@ -20,10 +20,10 @@ import { pageReady } from '../navigation.js';
 const $ = id => document.getElementById(id);
 const client = await trackingClient(); setupTracking(client); bindHovercards();
 const views = { upnext: 'Up Next', playing: 'Playing', paused: 'Paused', backlog: 'Backlog', finished: 'Finished', retired: 'Retired', all: 'All tracked' };
-let selectedTarget = '', selectedDescriptors = [], opener;
+let selectedTarget = '', selectedDescriptors = [], opener, adding = 'backlog';
 const suggestions = setupSuggestions({ client, onRouteChange: () => render(), openChoice: choice => openTarget(choice.id, choice.options.map(option => option.descriptor)) });
 const triage = setupTriage({ client });
-const home = setupHome({ client, openTarget: id => openTarget(id) });
+const home = setupHome({ client, openTarget: id => openTarget(id), addPlaying: () => openAdd('playing') });
 const progressView = setupProgress(client);
 const historyAlbum = setupHistory(client);
 const rewards = setupRewards(client, openTarget);
@@ -83,22 +83,49 @@ function candidates() {
   let descriptors = source === 'owned' ? client.library.flatMap(game => game.copies.map(copy => ({ ...client.descriptor('playnite',copy.id), sources:copy.sources }))) : source === 'wishlist' ? client.wishlist.map(game => client.descriptor('steam',game.appid)) : client.catalog.games.map(game => client.descriptor('catalog',game.id));
   const searchableDescriptors = descriptors;
   descriptors = descriptors.filter(desc => matchesSearch(desc,q));
+  // Nothing typed yet: the first 30 titles of a library are never the game you're playing.
+  if (adding === 'playing' && !q) { showSearchSuggestions($('planCandidates'), [], '', () => {}); $('planCandidates').innerHTML = ''; return; }
   showSearchSuggestions($('planCandidates'), descriptors.length ? descriptors : searchableDescriptors, q, title => {
     $('candidateSearch').value = title; candidates(); $('candidateSearch').focus();
   });
   if (q.trim()) descriptors.sort(titleSearch(q).compare);
   descriptors = descriptors.slice(0,30);
   const state = client.snapshot();
-  $('planCandidates').innerHTML = descriptors.length ? descriptors.map((desc,index) => { const target = findTarget(state,desc.ref), added = Boolean(state.backlog[target?.id]); return `<div class="plan-candidate"><span>${esc(desc.title)}<small>${esc(desc.platforms.join(' · '))}${desc.sources?.length ? ` · ${esc(desc.sources.join(', '))}` : ''}</small></span><button type="button" data-candidate="${index}"${added ? ' disabled' : ''}>${added ? 'Added' : 'Add'}</button></div>`; }).join('') : '<p>No matching games in this workspace. Try Game Atlas or add a game manually.</p>';
-  $('planCandidates').querySelectorAll('[data-candidate]').forEach(button => { button.onclick = async () => { const desc = descriptors[Number(button.dataset.candidate)]; const result = await client.run(()=>client.action(desc,'queue')); if(result) $('addStatus').textContent = `${desc.title} added${result.saved ? '.' : ' for this session. Export a backup to keep it.'}`; candidates(); }; });
+  $('planCandidates').innerHTML = descriptors.length ? descriptors.map((desc,index) => { const target = findTarget(state,desc.ref), added = adding === 'playing' ? progress(state, target?.id) === 'playing' : Boolean(state.backlog[target?.id]); return `<div class="plan-candidate"><span>${esc(desc.title)}<small>${esc(desc.platforms.join(' · '))}${desc.sources?.length ? ` · ${esc(desc.sources.join(', '))}` : ''}</small></span><button type="button" data-candidate="${index}"${added ? ' disabled' : ''}>${adding === 'playing' ? PLAY_ACTION[progress(state, target?.id)] ?? 'I’m playing this' : added ? 'Added' : 'Add'}</button></div>`; }).join('') : '<p>No matching games in this workspace. Try Game Atlas or add a game manually.</p>';
+  $('planCandidates').querySelectorAll('[data-candidate]').forEach(button => { button.onclick = async () => { const desc = descriptors[Number(button.dataset.candidate)]; if (adding === 'playing') { await addPlaying(desc); return; } const result = await client.run(()=>client.action(desc,'queue')); if(result) $('addStatus').textContent = `${desc.title} added${result.saved ? '.' : ' for this session. Export a backup to keep it.'}`; candidates(); }; });
 }
-function openAdd() { opener = document.activeElement; $('addStatus').textContent = ''; candidates(); $('addGamesDialog').showModal(); }
+// One dialog, two uses: "Add games" plans them (backlog), "Add a game you're playing" starts one.
+const PLAY_ACTION = { playing: 'Playing', paused: 'Resume', finished: 'Play again', retired: 'Play again' };
+const ADD_TEXT = {
+  backlog: { title: 'Choose games for your backlog', intro: 'Owning or wishlisting a game does not add it to your backlog.', submit: 'Add to backlog' },
+  playing: { title: 'What are you playing?', intro: 'Search for it and pick the copy you’re playing. It appears under Continue.', submit: 'I’m playing this' },
+};
+function openAdd(use = 'backlog') {
+  if (use !== adding) $('candidateSearch').value = '';
+  adding = use; opener = document.activeElement; $('addStatus').textContent = '';
+  $('addGamesTitle').textContent = ADD_TEXT[use].title; $('addGamesIntro').textContent = ADD_TEXT[use].intro; $('manualGameSubmit').textContent = ADD_TEXT[use].submit;
+  candidates(); $('addGamesDialog').showModal(); if (use === 'playing') $('candidateSearch').focus();
+}
+let lastStarted = null;
+async function addPlaying(desc) {
+  const result = await client.run(() => client.startPlaying(desc)); if (!result) return false;
+  lastStarted = { targetId: result.targetId, point: result.point };
+  $('candidateSearch').value = ''; $('addGamesDialog').close();
+  $('continueStatus').innerHTML = `${esc(desc.title)} is under Continue${result.saved ? '.' : ' for this session. Export a backup to keep it.'} <button type="button" class="text-button" data-started-undo>Undo</button>`;
+  [...document.querySelectorAll('[data-continue]')].find(card => card.dataset.continue === result.targetId)?.focus();
+  return true;
+}
+$('continueStatus').onclick = async event => {
+  if (!event.target.closest('[data-started-undo]') || !lastStarted) return;
+  const result = await client.run(() => client.undoPlanAction(lastStarted.targetId, lastStarted.point));
+  if (result) { lastStarted = null; $('continueStatus').textContent = 'Undone.'; document.querySelector('[data-continue-add]')?.focus(); }
+};
 $('planTabs').onclick = event => { const link = event.target.closest('a'); if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return; event.preventDefault(); history.pushState({},'',link.href); render(); };
 $('planSearch').oninput = event => { history.replaceState({},'',url(route().view,event.target.value)); render(); $('planSearch').focus(); };
 $('planNamespace').onchange = event => { const target = new URL(location.href); target.searchParams.set('workspace',event.target.value); location.href=target; };
 $('planBackup').onclick = () => openTrackingBackup(client);
 $('planUpdate').onclick = () => { const dialog = $('updateDialog'); dialog.showModal(); mountUpdate(dialog); };
-$('updateDialog').querySelector('[data-close-dialog]').onclick = () => $('updateDialog').close(); $('addGames').onclick = openAdd;
+$('updateDialog').querySelector('[data-close-dialog]').onclick = () => $('updateDialog').close(); $('addGames').onclick = () => openAdd();
 $('planResults').onclick = async event => {
   const action = event.target.closest('[data-plan-action]');
   if (action) {
@@ -115,7 +142,9 @@ $('planResults').onclick = async event => {
 $('candidateSearch').oninput = candidates; $('candidateSource').onchange = candidates;
 $('manualGame').onsubmit = async event => {
   event.preventDefault(); const values = new FormData(event.target), title = values.get('title').trim(), platform=values.get('platform').trim(); if (!title) return;
-  const result = await client.run(()=>client.action({ ref:{provider:'manual',id:crypto.randomUUID()}, title, platforms:platform?[platform]:[] },'queue'));
+  const desc = { ref:{provider:'manual',id:crypto.randomUUID()}, title, platforms:platform?[platform]:[] };
+  if (adding === 'playing') { if (await addPlaying(desc)) event.target.reset(); return; }
+  const result = await client.run(()=>client.action(desc,'queue'));
   if(result) { event.target.reset(); $('addStatus').textContent=`${title} added${result.saved ? '.' : ' for this session. Export a backup to keep it.'}`; }
 };
 $('planPreferences').onsubmit = async event => { event.preventDefault(); await client.run(()=>client.setLimits(Number($('upNextLimit').value),Number($('playingLimit').value))); };

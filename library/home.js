@@ -6,7 +6,7 @@ const platformLabel = name => String(name).replace(/^PC \(Windows\)$/, 'PC').rep
 
 // The Play page: a home that answers "what now?", plus My plan, Challenges (list goals and
 // owned-game challenges), History and Progress tabs.
-export function setupHome({ client, openTarget }) {
+export function setupHome({ client, openTarget, addPlaying }) {
   const $ = id => document.getElementById(id);
 
   // Old links (?view=… for plan lists, #playHistoryAlbum) still land on the right tab.
@@ -38,16 +38,16 @@ export function setupHome({ client, openTarget }) {
 
   function renderContinue() {
     const items = continueList(client.snapshot(), { library: client.library, catalog: client.catalog });
-    $('playContinue').hidden = !items.length;
     $('continueCards').innerHTML = items.map(item => `<button type="button" class="continue-card" data-continue="${esc(item.targetId)}">
       <span class="continue-cover">${item.cover ? `<img src="${esc(item.cover)}" alt="" loading="lazy">` : `<span>${esc(item.title.slice(0, 2).toUpperCase())}</span>`}</span>
       <span class="continue-copy"><span class="eyebrow">${item.status === 'paused' ? 'Paused' : 'Playing'}</span>
         <strong>${esc(item.title)}</strong>
         <small>${esc([...new Set(item.platforms.map(platformLabel))].join(' · '))}</small>
         ${item.lastNote ? `<span class="continue-note">“${esc(item.lastNote.text.length > 140 ? `${item.lastNote.text.slice(0, 140)}…` : item.lastNote.text)}”</span>` : '<span class="continue-note is-empty">No session notes yet</span>'}
-      </span></button>`).join('');
+      </span></button>`).join('') + `<button type="button" class="continue-add" data-continue-add><span aria-hidden="true">＋</span><strong>Add a game you’re playing</strong>${items.length ? '' : '<small>It stays here, with your session notes, until you finish it.</small>'}</button>`;
   }
   $('continueCards').addEventListener('click', event => {
+    if (event.target.closest('[data-continue-add]')) { addPlaying(); return; }
     const card = event.target.closest('[data-continue]'); if (card) openTarget(card.dataset.continue);
   });
 

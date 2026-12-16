@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, applyCommand } from '../tracking/domain.js';
 import { setUpNext, progress, orderedQueue, patchAnnotation } from '../tracking/compat.js';
-import { removeFromPlan, markPlayed } from '../tracking/plan.js';
+import { removeFromPlan, markPlayed, startPlaying, planPoint, restorePlanPoint } from '../tracking/plan.js';
 import { parseBackup, createBackup } from '../tracking/backup.js';
 
 const at = '2026-09-29T10:00:00.000Z';
@@ -58,4 +58,28 @@ test('undo of a quick action restores the game, keeps its history and keeps back
   const restored = restorePlanPoint(removeFromPlan(state, target, { at, eventId: 'rm' }), point, { at, eventId: 'undo-rm' });
   assert.deepEqual(orderedQueue(restored).map(item => item.targetId), [target]);
   assert.doesNotThrow(() => parseBackup(JSON.stringify(createBackup(restored, at)), 'personal'));
+});
+
+test('"I\'m playing this" starts a game, resumes a paused one, replays a finished one, and can be undone', () => {
+  const target = 'target:playnite:mc', start = (state, n) => startPlaying(state, desc('mc', 'Minecraft'), { at, eventId: `start-${n}`, playthroughId: `p-${n}` });
+  const plays = state => Object.values(state.playthroughs).map(play => [play.id, play.status]);
+  let state = setUpNext(emptyState(), desc('mc', 'Minecraft'), true, { at, eventId: 'up' });
+  const point = planPoint(state, [target]);
+  state = start(state, 1);
+  assert.deepEqual(plays(state), [['p-1', 'playing']]);
+  assert.deepEqual(state.playthroughs['p-1'].playedPlatforms, ['PC (Windows)']);
+  assert.equal(orderedQueue(state).length, 0);
+  assert.deepEqual(plays(start(state, 2)), [['p-1', 'playing']], 'already playing: nothing changes');
+
+  const undone = restorePlanPoint(state, point, { at, eventId: 'undo' });
+  assert.deepEqual([plays(undone), orderedQueue(undone).length], [[], 1]);
+  assert.doesNotThrow(() => parseBackup(JSON.stringify(createBackup(undone, at)), 'personal'));
+
+  state = applyCommand(state, { type: 'status', targetId: target, playthroughId: 'p-1', status: 'paused', at, eventId: 'pause' });
+  state = start(state, 3);
+  assert.deepEqual(plays(state), [['p-1', 'playing']]);
+  state = applyCommand(state, { type: 'status', targetId: target, playthroughId: 'p-1', status: 'finished', at, eventId: 'finish' });
+  state = start(state, 4);
+  assert.deepEqual(plays(state), [['p-1', 'finished'], ['p-4', 'playing']]);
+  assert.doesNotThrow(() => parseBackup(JSON.stringify(createBackup(state, at)), 'personal'));
 });

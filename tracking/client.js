@@ -9,7 +9,7 @@ import { reviewLibraryMatch } from './matches.js';
 import { collectionView, editsView, patchAnnotation, patchCatalog, confirmIdentity, setUpNext, moveInQueue } from './compat.js';
 import { decideWishlist, startReview, reviewWishlist, compareWishlist, acquireWishlist } from './wishlist.js';
 import { applyTriage, undoTriage } from './triage.js';
-import { removeFromPlan, markPlayed, planPoint, restorePlanPoint } from './plan.js';
+import { removeFromPlan, markPlayed, startPlaying, planPoint, restorePlanPoint } from './plan.js';
 import { editPlaythrough, writeJournal } from './history.js';
 import { enableRewards, rewardTransition, setRewardPreferences, saveWeeklyGoal, linkRewardIdentity, unlinkRewardIdentity, rewardTotal, rewardChanges, levelProgress, profileFor } from './rewards.js';
 import { previewChallenge, substitutionPreview, acceptChallenge, archiveChallenge, challengeFacets, challengeListCounts } from './challenges.js';
@@ -185,6 +185,19 @@ async function initialize() {
         return markPlayed(state, { ref: target.refs[0], title: target.title, platforms: target.platforms }, kind, { at, eventIds: [eventId, `${eventId}:2`, `${eventId}:3`], playthroughId: `plan:${eventId}` }).state;
       });
       return result && { ...result, point };
+    },
+    // "Add a game you're playing" on Play. Returns the game's target and an undo point.
+    async startPlaying(desc) {
+      let point = null, targetId = null;
+      const result = await update(state => {
+        if (desc.ref.provider === 'playnite') {
+          const game = copiesById.get(desc.ref.id)?.game;
+          if (game) state = ingestOwned(state, [{ ...game, copies: game.copies.filter(copy => copy.id === desc.ref.id) }]);
+        }
+        targetId = ensureTarget(state, desc).id; point = planPoint(state, [targetId]);
+        return startPlaying(state, desc, { ...stamp(), playthroughId: crypto.randomUUID() });
+      });
+      return result && { ...result, point, targetId };
     },
     undoPlanAction(targetId, point) { return update(state => restorePlanPoint(state, point, stamp())); },
     undoTriage(choice, undo) { return update(state => undoTriage(state, choice, undo, stamp())); },
