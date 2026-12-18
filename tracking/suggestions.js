@@ -5,7 +5,6 @@ import { copyRating, igdbRating, compareRatings, ratingText, beatHours, steamTex
 import { awardSummary } from './awards.js';
 import { relation } from './anchors.js';
 import { genreName } from './gameplay.js';
-import { TOP_FAVOURITES } from './favourites.js';
 
 export const SUGGESTION_DEFAULTS = { system: '', source: '', genre: '', intent: 'all', ownership: 'owned', favorites: false, hidden: false, mood: '', length: '', taste: '' };
 
@@ -212,9 +211,9 @@ const mustPlayText = (must, option) => `Must-play: scored ${Math.round(option.ra
 // disliked, rated 2 or less, or dropped counts against its series instead. Weight 0–1.6:
 // about 1 at 60 hours (half at 7h); a finish counts like 40 hours even with no play time
 // recorded (a game you finished years ago, on a console), plus a bit for finishing it and
-// for enjoying it. Your favourite games (favourites.js) count most of all: 1.8 for your top
-// three, 1.5 for the rest of your top 10, however long ago you played them. Places 11–25, if
-// you extended the list, count 1.2: about as much as a game you finished and enjoyed.
+// for enjoying it. Your favourite games (favourites.js) count most of all, however long ago
+// you played them: 1.8 for your top five, and 1.6 for every other one (up to 25), as much as
+// the game you played most, finished and enjoyed. You chose them: each one matters.
 const BROAD_GENRES = new Set([31, 32, 33]), CORE = genres => (genres ?? []).filter(id => !BROAD_GENRES.has(id));
 // A nudge, not an override: the greatest games stay first, and what you play decides
 // between games of about the same standing.
@@ -224,13 +223,13 @@ const RELATION_LIFT = { series: 3.5, franchise: 2, similar: 1.5 };
 const GENRE_LIFT = 2, FIT_LIMIT = 4.5, FAVOURITE_LIMIT = 6, DISLIKED_SERIES = 2;
 // Already played for 10 hours or more (and not in your plan): further down the list.
 const PLAYED_ALREADY = 6;
-const FAVOURITE_WEIGHT = [1.8, 1.8, 1.8], FAVOURITE_REST = 1.5, FAVOURITE_EXTENDED = 1.2;
+const FAVOURITE_TOP = 5, FAVOURITE_WEIGHT = 1.8, FAVOURITE_REST = 1.6;
 const profiles = new WeakMap();
 export function tasteProfile(choices, favourites = []) {
   const known = profiles.get(choices);
   if (known?.favourites === favourites || known && !known.favourites.length && !favourites.length) return known.profile;
   const played = favourites.map((favourite, index) => ({ id: `favourite:${favourite.igdb.id}`, title: favourite.title, igdb: favourite.igdb, hours: 0, finished: false, liked: true,
-    favourite: true, weight: FAVOURITE_WEIGHT[index] ?? (index < TOP_FAVOURITES ? FAVOURITE_REST : FAVOURITE_EXTENDED) }));
+    favourite: true, weight: index < FAVOURITE_TOP ? FAVOURITE_WEIGHT : FAVOURITE_REST }));
   const favouriteIds = new Set(favourites.flatMap(favourite => [favourite.igdb.id, favourite.igdb.versionParent].filter(Boolean)));
   const disliked = [], franchiseSize = new Map(), counted = new Set();
   for (const choice of choices) {

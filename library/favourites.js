@@ -36,7 +36,7 @@ export async function openFavourites(client) {
   dialog.className = 'add-game favourites';
   dialog.setAttribute('aria-labelledby', 'favouritesTitle');
   dialog.innerHTML = `<header class="add-game-head"><h2 id="favouritesTitle">Your favourite games</h2><button type="button" class="add-game-close" data-close>Close</button></header>
-    <div class="add-game-body"><p class="favourites-intro">The games you love most, in order: your top three count most, then the rest of your top ${TOP_FAVOURITES}<span data-extended-note hidden>; places ${TOP_FAVOURITES + 1}–${MAX_FAVOURITES} count a little less</span>. Suggestions still put the best-rated games first, and use these to choose between them.</p>
+    <div class="add-game-body"><p class="favourites-intro">The games you love most, in order: your top five count most, and every other one counts too. Suggestions still put the best-rated games first, and use these to choose between them.</p>
       <ol class="favourites-list"></ol>
       <p class="favourites-extend" hidden>That’s your top ${TOP_FAVOURITES}. <button type="button" class="text-button" data-extend>Extend it to a top ${MAX_FAVOURITES}</button></p>
       <label class="field field-search add-game-search"><span>Add a game</span><input type="search" placeholder="Add a game: search your library or any game…" autocomplete="off" spellcheck="false"></label>
@@ -60,7 +60,6 @@ export async function openFavourites(client) {
     input.disabled = full;
     input.placeholder = full ? `That’s ${limit}: remove one to add another.` : 'Add a game: search your library or any game…';
     $('.favourites-extend').hidden = !(full && limit < MAX_FAVOURITES);
-    $('[data-extended-note]').hidden = limit === TOP_FAVOURITES;
   }
   // Your own games first (they carry everything suggestions compare), then any game.
   function fromLibrary(query) {
