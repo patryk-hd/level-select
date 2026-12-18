@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState } from '../tracking/domain.js';
 import { validateState, createBackup, parseBackup, previewMerge } from '../tracking/backup.js';
-import { favouriteFrom, validateFavourites, MAX_FAVOURITES } from '../tracking/favourites.js';
+import { favouriteFrom, validateFavourites, TOP_FAVOURITES, MAX_FAVOURITES } from '../tracking/favourites.js';
 import { buildSuggestionChoices, selectSuggestions, tasteProfile } from '../tracking/suggestions.js';
 
 const ff7 = { id: 427, name: 'Final Fantasy VII', year: 1997, type: 0, versionParent: null, series: [72, 72], franchises: [], similar: [428], genres: [12], themes: [17], perspectives: [3], cover: 'x', summary: 'long text' };
@@ -55,13 +55,25 @@ test('a favourite you own isn\'t suggested, and the best-rated games still lead'
   assert.deepEqual(titles(result), ['Masterpiece', 'Final Fantasy IX']);
 });
 
-test('favourites count more than hours played, and the top three more than the rest', () => {
+test('favourites count more than hours played, and the top five more than the rest', () => {
   const choices = buildSuggestionChoices({ state: emptyState(), catalog: { systems: [], games: [] }, library: [owned('long', 'Played A Lot', { ...record(70, 2010, 80, 500), id: 70 })] });
   choices[0].options[0].hours = 200;
-  const list = Array.from({ length: 5 }, (_, i) => favouriteFrom(`Favourite ${i + 1}`, { id: 100 + i, genres: [12] }));
+  const list = Array.from({ length: 6 }, (_, i) => favouriteFrom(`Favourite ${i + 1}`, { id: 100 + i, genres: [12] }));
   const profile = tasteProfile(choices, list), weights = Object.fromEntries(profile.played.map(anchor => [anchor.title, anchor.weight]));
-  assert.ok(weights['Favourite 1'] > weights['Played A Lot'] && weights['Favourite 3'] > weights['Favourite 4']);
+  assert.ok(weights['Favourite 1'] > weights['Played A Lot'] && weights['Favourite 5'] > weights['Favourite 6']);
   // Worked out once per set of choices and favourites.
   assert.equal(tasteProfile(choices, list), profile);
   assert.notEqual(tasteProfile(choices, []), profile);
+});
+
+test('a top 10 can grow to a top 25; after the top five, each one counts as much as the game you played most', () => {
+  assert.deepEqual([TOP_FAVOURITES, MAX_FAVOURITES], [10, 25]);
+  const list = Array.from({ length: MAX_FAVOURITES }, (_, i) => favouriteFrom(`Favourite ${i + 1}`, { id: 100 + i, genres: [12] }));
+  assert.doesNotThrow(() => validateFavourites(list));
+  const choices = buildSuggestionChoices({ state: emptyState(), catalog: { systems: [], games: [] }, library: [] });
+  const weight = Object.fromEntries(tasteProfile(choices, list).played.map(anchor => [anchor.title, anchor.weight]));
+  assert.ok(weight['Favourite 5'] > weight['Favourite 6']);
+  assert.equal(weight['Favourite 6'], weight['Favourite 25']);
+  // A game played for 100+ hours, finished and enjoyed: 1 + 0.3 + 0.3.
+  assert.equal(weight['Favourite 25'], 1.6);
 });

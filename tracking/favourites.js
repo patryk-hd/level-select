@@ -1,8 +1,9 @@
-// Your favourite games of all time (Play → What should I play?): up to ten, in order. Each
+// Your favourite games of all time (Play → What should I play?): a top 10, in order, which
+// you may extend to a top 25. Each
 // keeps its title and the IGDB facts suggestions compare (series, franchises, similar games,
 // genres, themes, camera), so a game you no longer own, or played years ago on a console,
 // still says what you like. Stored in your tracking settings, so phones and backups have it.
-export const MAX_FAVOURITES = 10;
+export const TOP_FAVOURITES = 10, MAX_FAVOURITES = 25;
 const LISTS = ['series', 'franchises', 'similar', 'genres', 'themes', 'perspectives'];
 const isId = value => Number.isSafeInteger(value) && value > 0;
 
